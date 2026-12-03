@@ -33,9 +33,9 @@ for its own resources, with no per-application configuration beyond an annotatio
   accordingly (RFC 7033 §4.3).
 - Responses carry `Access-Control-Allow-Origin: *`, as required for browser-based
   clients (RFC 7033 §5).
-- Responses carry `Cache-Control`: `max-age=300, public` on a JRD, `max-age=60` on
-  `404`/`410`, and `no-store` on `400` and every `5xx`, so a transient failure is never
-  cached.
+- Responses carry `Cache-Control`: `max-age=300, public` on a WebFinger JRD when no
+  upstream fetch failed, `max-age=60` on `404`/`410`, and `no-store` on a WebFinger JRD
+  with any failed upstream fetch, on `400`, and on every `5xx`.
 
 ### Service annotations
 

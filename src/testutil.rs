@@ -3,6 +3,7 @@
 //! Behavior keys off the local part of the queried resource:
 //! `missing` → 404, `gone` → 410, `boom` → 500, `slow` → 408,
 //! `throttle` → 429, `huge` → an oversized body,
+//! `partial-failure` → 500 from variant "a" only,
 //! `decline` → 400 from variant "a" only (mimicking GoToSocial rejecting
 //! `acct:@domain` while other backends still answer), anything else → a JRD
 //! echoing the resource as subject, with links and aliases parameterized by
@@ -56,7 +57,7 @@ async fn mock_handler(
     if resource.contains("gone") {
         return StatusCode::GONE.into_response();
     }
-    if resource.contains("boom") {
+    if resource.contains("boom") || (resource.contains("partial-failure") && variant == "a") {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if resource.contains("slow") {
