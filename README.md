@@ -99,8 +99,6 @@ This Service sends traffic from port 80 to port 3000 on Pods labelled
 | `GET /healthz` (alias `/health`) | Always returns `200` with the backend count. `last_sync_seconds` is the time since fingerjoin last updated its backend list from Service data. It is `null` before the first sync. |
 | `GET /readyz` | Returns `503` before the first Service sync and `200` after it, even with zero registered backends. It does not probe backend health. |
 
-The `503` response from `/readyz` still reports `awaiting first HTTPRoute sync`.
-
 host-meta ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415)) is only served where the
 deployment routes those paths to fingerjoin (for example, two extra `Exact` path matches on the
 domain's HTTPRoute). Do **not** route them on a domain where an ActivityPub server already
