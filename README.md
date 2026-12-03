@@ -27,7 +27,9 @@ for its own resources, with no per-application configuration beyond an annotatio
 - Successful JRD responses are merged in priority order (higher `priority` annotation
   wins): the first subject wins, properties keep the first value per key, aliases are
   combined and deduplicated, and links are deduplicated by (`rel`, `href`) plus any
-  nonstandard members, so href-less links differing only in `template` both survive. Nonstandard
+  nonstandard members, so href-less links differing only in `template` both survive.
+  Matching links with different explicit media types both survive, and an untyped link
+  collapses with the first matching typed link when one exists. Nonstandard
   JRD members (such as the `template` on Mastodon's subscribe link) pass through
   unchanged. If the query carried `rel` parameters, the merged links are filtered
   accordingly (RFC 7033 §4.3).
