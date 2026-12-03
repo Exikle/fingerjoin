@@ -142,11 +142,16 @@ async fn handle_webfinger(
     let mut merged = merge_jrd(out.successes);
     filter_rels(&mut merged, &rels);
     let body = to_json_bytes(&merged)?;
+    let cache_control = if out.failed > 0 {
+        "no-store"
+    } else {
+        "max-age=300, public"
+    };
 
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header("Content-Type", "application/jrd+json")
-        .header("Cache-Control", "max-age=300, public")
+        .header("Cache-Control", cache_control)
         .body(Body::from(body))
         .expect("static response must build"))
 }
@@ -457,9 +462,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_decline_does_not_poison_merge() {
-        // One backend declines with 400 while another answers: the answer
-        // must merge through as a 200.
+    async fn test_success_with_backend_decline_is_cacheable() {
         let a = spawn_mock_backend("a").await;
         let b = spawn_mock_backend("b").await;
         let resp = get_response(
@@ -468,9 +471,44 @@ mod tests {
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(header(&resp, "cache-control"), Some("max-age=300, public"));
         let body = body_json(resp).await;
         assert_eq!(body["subject"], "acct:decline@example.com");
         assert_eq!(body["properties"]["http://example.com/ns/variant"], "b");
+    }
+
+    #[tokio::test]
+    async fn test_success_with_backend_failure_is_not_cached() {
+        let a = spawn_mock_backend("a").await;
+        let b = spawn_mock_backend("b").await;
+        let c = spawn_mock_backend("c").await;
+        let resp = get_response(
+            state_with(vec![backend(&a, 50), backend(&b, 60), backend(&c, 70)]).await,
+            "/.well-known/webfinger?resource=acct:partial-failure@example.com",
+        )
+        .await;
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(header(&resp, "content-type"), Some("application/jrd+json"));
+        assert_eq!(header(&resp, "access-control-allow-origin"), Some("*"));
+        assert_eq!(header(&resp, "cache-control"), Some("no-store"));
+
+        let body = body_json(resp).await;
+        assert_eq!(body["subject"], "acct:partial-failure@example.com");
+        let self_links: Vec<_> = body["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|link| link["rel"] == "self")
+            .map(|link| link["href"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            self_links,
+            [
+                "https://c.example.com/users/user",
+                "https://b.example.com/users/user",
+            ]
+        );
     }
 
     #[tokio::test]

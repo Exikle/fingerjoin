@@ -5,6 +5,7 @@
 //! `throttle` → 429, `huge` → an oversized body,
 //! `missing-unauthorized` and `missing-forbidden` → 401 and 403 from variant
 //! "a" and 404 from other variants,
+//! `partial-failure` → 500 from variant "a" only,
 //! `decline` → 400 from variant "a" only (mimicking GoToSocial rejecting
 //! `acct:@domain` while other backends still answer), anything else → a JRD
 //! echoing the resource as subject, with links and aliases parameterized by
@@ -64,7 +65,7 @@ async fn mock_handler(
     if resource.contains("gone") {
         return StatusCode::GONE.into_response();
     }
-    if resource.contains("boom") {
+    if resource.contains("boom") || (resource.contains("partial-failure") && variant == "a") {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if resource.contains("slow") {
