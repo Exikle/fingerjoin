@@ -16,11 +16,11 @@ for its own resources, with no per-application configuration beyond an annotatio
 
 ## How it works
 
-- Watches Gateway API `HTTPRoute` resources cluster-wide, polling every 30 seconds.
-- Any route annotated with `fingerjoin.naktis.eu/webfinger: "true"` is registered as a
-  backend. The backend service is taken from the route's `backendRefs` (an explicit
-  `namespace` on the ref is honored; non-`Service` refs are skipped) and resolved to a
-  namespace-qualified in-cluster FQDN (`<service>.<namespace>.svc.<cluster domain>`).
+- Lists Kubernetes Services across all namespaces at startup and watches for additions,
+  changes, and deletions.
+- Discovers backends from Services annotated with `fingerjoin.naktis.eu/webfinger: "true"`.
+  It connects to each registered backend at `<service>.<namespace>.svc.<cluster domain>`
+  on the selected Service port.
 - Each incoming WebFinger request is forwarded to all backends concurrently (at most 10
   in flight, 5 second timeout each, response bodies capped at 256 KiB, redirects not
   followed). `rel` query parameters are forwarded too.
@@ -37,30 +37,44 @@ for its own resources, with no per-application configuration beyond an annotatio
   `404`/`410`, and `no-store` on `400` and every `5xx`, so a transient failure is never
   cached.
 
-### HTTPRoute annotations
+### Service annotations
 
 | Annotation | Default | Meaning |
 |---|---|---|
-| `fingerjoin.naktis.eu/webfinger` | — | `"true"` registers this route's backend |
-| `fingerjoin.naktis.eu/https` | `"false"` | Talk to the backend over HTTPS (default port 443) |
-| `fingerjoin.naktis.eu/backend` | `"0"` | Index of the route rule whose first `backendRef` is used |
-| `fingerjoin.naktis.eu/priority` | `"50"` | Merge priority; on conflicts (same subject, property, or link key) the backend with the **higher** value wins |
+| `fingerjoin.naktis.eu/webfinger` | Unset | Set to `"true"` to opt in to discovery. The value is case-insensitive. |
+| `fingerjoin.naktis.eu/https` | Unset | Set to `"true"` to use HTTPS on the selected port. The value is case-insensitive. |
+| `fingerjoin.naktis.eu/port` | Unset | Selects a Service port by its exact, case-sensitive name. |
+| `fingerjoin.naktis.eu/priority` | `"50"` | Higher values take precedence when fingerjoin merges responses. Valid values are integers from 0 to 65535. Invalid values fall back to `50`. |
+
+fingerjoin only considers ports with a positive `spec.ports[].port` value. It skips
+Services with no such ports or with a `port` annotation that matches none of them.
+Without the annotation, it tries `http` first, then `https`. If the `https` annotation
+is true, it tries `https` first, then `http`. If neither name matches, it uses the
+first eligible port in the list.
+
+fingerjoin uses HTTPS when the `https` annotation is true or when it automatically
+selects a port named `https`. In all other cases it uses HTTP. It connects to `port` on
+the Service. Kubernetes uses `targetPort` to reach the selected Pods.
 
 ```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
+apiVersion: v1
+kind: Service
 metadata:
-  name: mastodon
+  name: mastodon-web
+  namespace: apps
   annotations:
     fingerjoin.naktis.eu/webfinger: "true"
 spec:
-  parentRefs:
-    - name: my-gateway
-  rules:
-    - backendRefs:
-        - name: mastodon-web
-          port: 3000
+  selector:
+    app: mastodon-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
 ```
+
+This Service sends traffic from port 80 to port 3000 on Pods labelled
+`app: mastodon-web` in the `apps` namespace.
 
 ### Environment variables
 
@@ -80,8 +94,10 @@ spec:
 | `GET /.well-known/webfinger?resource=<uri>[&rel=...]` | Merged JRD as `application/jrd+json`. The resource may be any URI (`acct:`, `https:`, ...). |
 | `GET /.well-known/host-meta` | Static XRD (`application/xrd+xml`) whose `lrdd` link template is `https://<Host>/.well-known/webfinger?resource={uri}`, built from the request's `Host` header. `404` if the host is outside `SERVED_DOMAINS` |
 | `GET /.well-known/host-meta.json` | The same document as JRD (`application/jrd+json`) |
-| `GET /healthz` (alias `/health`) | Liveness: always `200` with backend count and seconds since the last HTTPRoute sync |
-| `GET /readyz` | Readiness: `200` once the first HTTPRoute sync completed, `503` before |
+| `GET /healthz` (alias `/health`) | Always returns `200` with the backend count. `last_sync_seconds` is the time since fingerjoin last updated its backend list from Service data. It is `null` before the first sync. |
+| `GET /readyz` | Returns `503` before the first Service sync and `200` after it, even with zero registered backends. It does not probe backend health. |
+
+The `503` response from `/readyz` still reports `awaiting first HTTPRoute sync`.
 
 host-meta ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415)) is only served where the
 deployment routes those paths to fingerjoin (for example, two extra `Exact` path matches on the
@@ -110,8 +126,13 @@ is included:
 helm install fingerjoin oci://ghcr.io/m00nwtchr/charts/fingerjoin -n fingerjoin --create-namespace
 ```
 
-fingerjoin needs `get`/`list`/`watch` on `httproutes.gateway.networking.k8s.io`
-cluster-wide; the chart ships the ClusterRole and binding.
+fingerjoin needs cluster-wide `get`, `list`, and `watch` access to `services` in the
+core API group (`""`). The chart grants access through a ClusterRole and a
+ClusterRoleBinding for the fingerjoin ServiceAccount.
+
+Route public requests for `/.well-known/webfinger` on your domain to fingerjoin's
+Service, for example with a Gateway API `HTTPRoute`. Public routing sends requests to
+fingerjoin. The Service watch tells fingerjoin which backends to query.
 
 ### External (non-Kubernetes) backends
 
