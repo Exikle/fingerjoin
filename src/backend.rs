@@ -30,7 +30,8 @@ pub enum FetchOutcome {
     /// form (e.g. GoToSocial rejects `acct:@domain` with 400). Definitive
     /// like a 404, so it must not poison the aggregate into a 502.
     Declined,
-    /// Transport error, 5xx, 408/429, oversized or unparseable body.
+    /// Transport error, access error (401/403), 408/429, unexpected status,
+    /// oversized or unparseable body.
     Failed,
 }
 
@@ -91,6 +92,10 @@ pub async fn fetch_jrd(
         StatusCode::GONE => {
             debug!(backend = %backend.name, "backend reports the resource gone");
             return FetchOutcome::Gone;
+        }
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            warn!(backend = %backend.name, status = %status, "backend denied access");
+            return FetchOutcome::Failed;
         }
         StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => {
             // Transient: the backend may well know the resource, so this must
